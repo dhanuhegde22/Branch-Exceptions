@@ -1,3 +1,7 @@
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+
+const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
 const loginTab = document.querySelector('#login-tab');
 const signupTab = document.querySelector('#signup-tab');
 const form = document.querySelector('#auth-form');
@@ -9,6 +13,13 @@ const subtitle = document.querySelector('#form-subtitle');
 const submit = document.querySelector('#submit-button');
 const password = document.querySelector('#password');
 let mode = 'login';
+
+// Redirect immediately if already signed in
+supabaseClient.auth.getSession().then(({ data }) => {
+  if (data.session) {
+    window.location.replace('index.html');
+  }
+});
 
 function setMode(nextMode) {
   mode = nextMode;
@@ -35,22 +46,64 @@ document.querySelector('#toggle-password').addEventListener('click', (event) => 
   event.currentTarget.textContent = showing ? 'Show' : 'Hide';
 });
 
-form.addEventListener('submit', (event) => {
+form.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!form.reportValidity()) return;
-  // Preview-only flow: this lets you demonstrate the page transition before Supabase is connected.
-  // It does NOT create a real account or verify credentials.
-  const displayName = mode === 'signup'
-    ? document.querySelector('#full-name').value.trim()
-    : (document.querySelector('#email').value.trim().split('@')[0] || 'Branch Manager');
-  sessionStorage.setItem('branchsync_preview_access', 'true');
-  sessionStorage.setItem('branchsync_preview_name', displayName);
-  window.location.href = 'index.html';
+  message.textContent = '';
+  submit.disabled = true;
+
+  const email = document.querySelector('#email').value.trim();
+  const pwd = password.value;
+
+  try {
+    if (mode === 'signup') {
+      const fullName = document.querySelector('#full-name').value.trim();
+      const { data, error } = await supabaseClient.auth.signUp({
+        email,
+        password: pwd,
+        options: { data: { full_name: fullName } },
+      });
+      if (error) {
+        message.textContent = error.message;
+        return;
+      }
+      if (data.session) {
+        window.location.href = 'index.html';
+      } else {
+        message.textContent = 'Account created! Please check your email to confirm, then log in.';
+      }
+    } else {
+      const { error } = await supabaseClient.auth.signInWithPassword({ email, password: pwd });
+      if (error) {
+        message.textContent = error.message;
+        return;
+      }
+      window.location.href = 'index.html';
+    }
+  } finally {
+    submit.disabled = false;
+  }
 });
 
-document.querySelector('#google-button').addEventListener('click', () => {
-  message.textContent = 'Google sign-in will work after Google OAuth is configured in Supabase Authentication. It is not active in this frontend preview.';
+document.querySelector('#google-button').addEventListener('click', async () => {
+  message.textContent = '';
+  const { error } = await supabaseClient.auth.signInWithOAuth({
+    provider: 'google',
+    options: { redirectTo: new URL('index.html', window.location.href).href },
+  });
+  if (error) {
+    message.textContent = error.message;
+  }
 });
-document.querySelector('#forgot-button').addEventListener('click', () => {
-  message.textContent = 'Password recovery will be enabled when Supabase Authentication is connected.';
+
+document.querySelector('#forgot-button').addEventListener('click', async () => {
+  const email = document.querySelector('#email').value.trim();
+  if (!email) {
+    message.textContent = 'Enter your email address above first, then click Forgot password.';
+    return;
+  }
+  const { error } = await supabaseClient.auth.resetPasswordForEmail(email);
+  message.textContent = error
+    ? error.message
+    : 'Password reset email sent. Check your inbox.';
 });

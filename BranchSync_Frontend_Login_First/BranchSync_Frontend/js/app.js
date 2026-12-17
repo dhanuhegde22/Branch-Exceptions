@@ -1,175 +1,540 @@
-// BranchSync frontend preview.
-// Backend integration is intentionally isolated for a later Supabase connection.
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
-// Preview-only identity and sign-out flow. Replace with Supabase Auth during integration.
-const previewName = sessionStorage.getItem('branchsync_preview_name');
-if (previewName) {
-  const nameElement = document.querySelector('#current-user-name');
-  if (nameElement) nameElement.textContent = previewName;
-  const avatar = document.querySelector('.user-card .avatar');
-  if (avatar) avatar.textContent = previewName.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();
-}
-document.querySelector('#logout-button')?.addEventListener('click', () => {
-  sessionStorage.removeItem('branchsync_preview_access');
-  sessionStorage.removeItem('branchsync_preview_name');
-  window.location.href = 'auth.html';
-});
-
-const branches = [
-  { id: "BLR-001", name: "Bengaluru", city: "Bengaluru, Karnataka", initials: "BL" },
-  { id: "MYS-001", name: "Mysuru", city: "Mysuru, Karnataka", initials: "MY" },
-  { id: "TMK-001", name: "Tumakuru", city: "Tumakuru, Karnataka", initials: "TM" }
-];
-
-let selectedBranchId = null;
-let activeView = "overview";
-let messages = {
-  "MYS-001": [
-    { sender: "Mysuru Branch", content: "Good morning! We have received the updated inventory schedule.", time: "09:42", mine: false },
-    { sender: "You · Bengaluru", content: "Thanks. Please share the final figures when they are ready.", time: "09:48", mine: true }
-  ],
-  "TMK-001": [
-    { sender: "Tumakuru Branch", content: "The weekly branch report is ready for review.", time: "Yesterday", mine: false }
-  ]
-};
-let announcements = [
-  { title: "Monthly operations review", content: "All branch managers are requested to prepare their monthly operations summary for the upcoming review meeting.", sender: "Head Office", time: "Today · 09:15" },
-  { title: "Updated communication guidelines", content: "Please use BranchSync for internal branch coordination and keep messages clear and relevant.", sender: "Head Office", time: "Yesterday · 16:30" }
-];
+const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const $ = (selector) => document.querySelector(selector);
-const initials = (name) => name.split(/\s+/).map(part => part[0]).join("").slice(0, 2).toUpperCase();
-const escapeHTML = (value) => String(value).replace(/[&<>"']/g, char => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[char]));
+const initials = (name) =>
+  String(name || 'B')
+    .split(/\s+/)
+    .map((part) => part[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+const escapeHTML = (value) =>
+  String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[char]));
+
+function formatTime(iso) {
+  if (!iso) return '';
+  return new Date(iso).toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 function showToast(message) {
-  const toast = $("#toast");
+  const toast = $('#toast');
+  if (!toast) return;
   toast.textContent = message;
-  toast.classList.add("show");
+  toast.classList.add('show');
   clearTimeout(showToast.timer);
-  showToast.timer = setTimeout(() => toast.classList.remove("show"), 2800);
+  showToast.timer = setTimeout(() => toast.classList.remove('show'), 3000);
+}
+
+const state = {
+  user: null,
+  profile: null,
+  branches: [],
+  onlineBranchIds: new Set(),
+  selectedBranchId: null,
+  activeView: 'overview',
+  messages: [],
+  announcements: [],
+  realtimeChannel: null,
+  presenceChannel: null,
+};
+
+function getBranch(id) {
+  return state.branches.find((b) => b.id === id) || null;
+}
+
+function setConnectionUI(statusText) {
+  const pill = $('.preview-pill');
+  const statusVal = $('.status-value');
+  const sideNote = $('.preview-note strong');
+  const sideSub = $('.preview-note small');
+  if (pill) pill.innerHTML = `<i></i> ${escapeHTML(statusText.toUpperCase())}`;
+  if (statusVal) statusVal.textContent = statusText;
+  if (sideNote) sideNote.textContent = statusText === 'Live' ? 'Supabase Connected' : 'Realtime Status';
+  if (sideSub) sideSub.textContent = statusText;
 }
 
 function navigate(view) {
-  activeView = view;
-  document.querySelectorAll(".view").forEach(section => section.classList.toggle("active-view", section.id === `view-${view}`));
-  document.querySelectorAll(".nav-link").forEach(button => button.classList.toggle("active", button.dataset.view === view));
-  $("#breadcrumb-current").textContent = ({ overview:"Overview", messages:"Messages", announcements:"Announcements", branches:"Branch directory" })[view];
-  $("#sidebar").classList.remove("open");
-  if (view === "messages") renderChatList();
-  if (view === "branches") renderBranchCards();
+  state.activeView = view;
+  document.querySelectorAll('.view').forEach((section) =>
+    section.classList.toggle('active-view', section.id === `view-${view}`)
+  );
+  document.querySelectorAll('.nav-link').forEach((button) =>
+    button.classList.toggle('active', button.dataset.view === view)
+  );
+  const bc = $('#breadcrumb-current');
+  if (bc) {
+    bc.textContent = ({
+      overview: 'Overview',
+      messages: 'Messages',
+      announcements: 'Announcements',
+      branches: 'Branch directory',
+    })[view];
+  }
+  $('#sidebar')?.classList.remove('open');
+  if (view === 'messages') renderChatList();
+  if (view === 'branches') renderBranchCards();
 }
 
 function renderBranches() {
-  $("#sidebar-branches").innerHTML = branches.map(branch => `<div class="side-branch"><span class="branch-mini">${escapeHTML(branch.initials)}</span><div><strong>${escapeHTML(branch.name)}</strong><small>${escapeHTML(branch.id)}</small></div></div>`).join("");
-  $("#overview-branches").innerHTML = branches.map(branch => `<div class="compact-branch"><span class="branch-avatar">${escapeHTML(branch.initials)}</span><div><strong>${escapeHTML(branch.name)}</strong><small>${escapeHTML(branch.id)}</small></div><span class="connection-tag">Not connected</span></div>`).join("");
-  $("#stat-branches").textContent = branches.length;
-  renderBranchCards();
+  const sidebarEl = $('#sidebar-branches');
+  const overviewEl = $('#overview-branches');
+  const statEl = $('#stat-branches');
+
+  if (sidebarEl) {
+    sidebarEl.innerHTML = state.branches
+      .map((branch) => {
+        const online = state.onlineBranchIds.has(branch.id);
+        return `
+          <div class="side-branch" data-open-chat="${escapeHTML(branch.id)}">
+            <span class="branch-mini">${escapeHTML(initials(branch.name))}</span>
+            <div>
+              <strong>${escapeHTML(branch.name)}</strong>
+              <small>${escapeHTML(branch.branch_code)} · ${online ? 'Online' : 'Offline'}</small>
+            </div>
+          </div>`;
+      })
+      .join('');
+  }
+
+  if (overviewEl) {
+    overviewEl.innerHTML = state.branches
+      .map((branch) => {
+        const online = state.onlineBranchIds.has(branch.id);
+        return `
+          <div class="compact-branch">
+            <span class="branch-avatar">${escapeHTML(initials(branch.name))}</span>
+            <div>
+              <strong>${escapeHTML(branch.name)}</strong>
+              <small>${escapeHTML(branch.branch_code)}</small>
+            </div>
+            <span class="connection-tag">${online ? 'Online' : 'Offline'}</span>
+          </div>`;
+      })
+      .join('');
+  }
+
+  if (statEl) statEl.textContent = state.branches.length;
+  renderBranchCards($('#branch-search')?.value || '');
 }
 
-function renderBranchCards(filter = "") {
-  const filtered = branches.filter(branch => `${branch.name} ${branch.id} ${branch.city}`.toLowerCase().includes(filter.toLowerCase()));
-  $("#branch-result-count").textContent = `${filtered.length} branch${filtered.length === 1 ? "" : "es"}`;
-  $("#branch-card-grid").innerHTML = filtered.length ? filtered.map(branch => `<article class="branch-card"><div class="branch-card-top"><span class="branch-avatar">${escapeHTML(branch.initials)}</span><span class="branch-code">${escapeHTML(branch.id)}</span></div><h3>${escapeHTML(branch.name)}</h3><p>${escapeHTML(branch.city)}</p><div class="branch-card-foot"><small>Connection: not available</small><button data-message-branch="${escapeHTML(branch.id)}">Message →</button></div></article>`).join("") : `<div class="panel"><p class="muted">No branches match your search.</p></div>`;
+function renderBranchCards(filter = '') {
+  const grid = $('#branch-card-grid');
+  const count = $('#branch-result-count');
+  if (!grid) return;
+
+  const filtered = state.branches.filter((b) =>
+    `${b.name} ${b.branch_code} ${b.location || ''}`.toLowerCase().includes(filter.toLowerCase())
+  );
+  if (count) count.textContent = `${filtered.length} branch${filtered.length === 1 ? '' : 'es'}`;
+
+  grid.innerHTML = filtered.length
+    ? filtered
+        .map((branch) => {
+          const online = state.onlineBranchIds.has(branch.id);
+          return `
+            <article class="branch-card">
+              <div class="branch-card-top">
+                <span class="branch-avatar">${escapeHTML(initials(branch.name))}</span>
+                <span class="branch-code">${escapeHTML(branch.branch_code)}</span>
+              </div>
+              <h3>${escapeHTML(branch.name)}</h3>
+              <p>${escapeHTML(branch.location || '')}</p>
+              <div class="branch-card-foot">
+                <small>Status: ${online ? 'Online (active session)' : 'Offline'}</small>
+                <button data-message-branch="${escapeHTML(branch.id)}">Message →</button>
+              </div>
+            </article>`;
+        })
+        .join('')
+    : `<div class="panel"><p class="muted">No branches match your search.</p></div>`;
 }
 
-function renderRecent() {
-  const recent = branches.filter(branch => messages[branch.id]?.length).map(branch => ({ branch, last: messages[branch.id].at(-1) }));
-  $("#recent-conversations").innerHTML = recent.map(({branch,last}) => `<div class="conversation-row" data-open-chat="${escapeHTML(branch.id)}"><span class="branch-avatar">${escapeHTML(branch.initials)}</span><div class="conversation-main"><strong>${escapeHTML(branch.name)}</strong><p>${escapeHTML(last.content)}</p></div><span class="conversation-time">${escapeHTML(last.time)}</span></div>`).join("") || `<p class="muted">No conversations yet.</p>`;
-}
+function renderChatList(filter = '') {
+  const listEl = $('#chat-branch-list');
+  if (!listEl) return;
 
-function renderChatList(filter = "") {
-  $("#chat-branch-list").innerHTML = branches.filter(branch => branch.id !== "BLR-001" && `${branch.name} ${branch.id}`.toLowerCase().includes(filter.toLowerCase())).map(branch => {
-    const last = messages[branch.id]?.at(-1);
-    return `<button class="chat-branch-item ${selectedBranchId === branch.id ? "selected" : ""}" data-select-branch="${escapeHTML(branch.id)}"><span class="branch-avatar">${escapeHTML(branch.initials)}</span><span class="conversation-main"><strong>${escapeHTML(branch.name)}</strong><p>${escapeHTML(last?.content || "Start a conversation")}</p></span></button>`;
-  }).join("") || `<p class="muted">No matching branches.</p>`;
-}
+  const filtered = state.branches.filter((b) =>
+    `${b.name} ${b.branch_code}`.toLowerCase().includes(filter.toLowerCase())
+  );
 
-function selectBranch(id) {
-  selectedBranchId = id;
-  const branch = branches.find(item => item.id === id);
-  if (!branch) return;
-  $("#empty-chat").classList.add("hidden");
-  $("#chat-active").classList.remove("hidden");
-  $("#chat-header").innerHTML = `<span class="branch-avatar">${escapeHTML(branch.initials)}</span><div><strong>${escapeHTML(branch.name)}</strong><small>${escapeHTML(branch.id)} · Connection status unavailable in preview</small></div>`;
-  renderMessages();
-  renderChatList($("#chat-search").value);
+  listEl.innerHTML = filtered
+    .map((branch) => {
+      const online = state.onlineBranchIds.has(branch.id);
+      const isSelected = branch.id === state.selectedBranchId;
+      return `
+        <button type="button" class="chat-branch-item ${isSelected ? 'active' : ''}" data-open-chat="${escapeHTML(branch.id)}">
+          <span class="branch-avatar">${escapeHTML(initials(branch.name))}</span>
+          <div>
+            <strong>${escapeHTML(branch.name)} (${escapeHTML(branch.branch_code)})</strong>
+            <small>${online ? 'Online' : 'Offline'}</small>
+          </div>
+        </button>`;
+    })
+    .join('');
 }
 
 function renderMessages() {
-  const list = messages[selectedBranchId] || [];
-  $("#chat-messages").innerHTML = `<div class="message-date">Conversation preview</div>` + (list.length ? list.map(message => `<article class="message-bubble ${message.mine ? "mine" : ""}"><div class="message-sender">${escapeHTML(message.sender)}</div><div class="bubble-content">${escapeHTML(message.content)}</div><div class="message-meta">${escapeHTML(message.time)} · Preview</div></article>`).join("") : `<p class="muted" style="text-align:center;font-size:11px">No messages yet. Start the conversation.</p>`);
-  $("#chat-messages").scrollTop = $("#chat-messages").scrollHeight;
+  const emptyEl = $('#empty-chat');
+  const activeEl = $('#chat-active');
+  const headerEl = $('#chat-header');
+  const messagesEl = $('#chat-messages');
+
+  if (!state.selectedBranchId) {
+    emptyEl?.classList.remove('hidden');
+    activeEl?.classList.add('hidden');
+    return;
+  }
+
+  emptyEl?.classList.add('hidden');
+  activeEl?.classList.remove('hidden');
+
+  const target = getBranch(state.selectedBranchId);
+  if (headerEl && target) {
+    const online = state.onlineBranchIds.has(target.id);
+    headerEl.innerHTML = `
+      <div>
+        <strong>${escapeHTML(target.name)} (${escapeHTML(target.branch_code)})</strong>
+        <small>${escapeHTML(target.location || '')} · ${online ? 'Online' : 'Offline'}</small>
+      </div>`;
+  }
+
+  if (!messagesEl) return;
+  const myBranchId = state.profile?.branch_id;
+
+  messagesEl.innerHTML = state.messages.length
+    ? state.messages
+        .map((msg) => {
+          const sender = getBranch(msg.sender_branch_id);
+          const receiver = getBranch(msg.receiver_branch_id);
+          const mine = msg.sender_branch_id === myBranchId;
+          return `
+            <div class="message-row ${mine ? 'mine' : ''}">
+              <div class="message-bubble">
+                <div class="message-meta">
+                  <strong>${escapeHTML(sender ? sender.branch_code : 'UNK')} → ${escapeHTML(receiver ? receiver.branch_code : 'UNK')}</strong>
+                  <span>${escapeHTML(formatTime(msg.created_at))}</span>
+                </div>
+                <p>${escapeHTML(msg.content)}</p>
+              </div>
+            </div>`;
+        })
+        .join('')
+    : `<p class="muted" style="padding:16px;">No messages yet with ${escapeHTML(target?.name || 'this branch')}.</p>`;
+
+  messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
 function renderAnnouncements() {
-  $("#stat-announcements").textContent = announcements.length;
-  $("#announcement-list").innerHTML = announcements.map(item => `<article class="announcement-item"><h3>${escapeHTML(item.title)}</h3><p>${escapeHTML(item.content)}</p><small>${escapeHTML(item.sender)} · ${escapeHTML(item.time)} · Preview</small></article>`).join("");
-  const latest = announcements[0];
-  $("#latest-announcement").innerHTML = latest ? `<div class="latest-announcement"><strong>${escapeHTML(latest.title)}</strong><p>${escapeHTML(latest.content)}</p><small>${escapeHTML(latest.sender)} · ${escapeHTML(latest.time)} · Preview only</small></div>` : `<p class="muted">No announcements yet.</p>`;
+  const listEl = $('#announcement-list');
+  const latestEl = $('#latest-announcement');
+  const statEl = $('#stat-announcements');
+
+  if (statEl) statEl.textContent = state.announcements.length;
+
+  const renderCard = (ann) => {
+    const sender = getBranch(ann.sender_branch_id);
+    return `
+      <article class="announcement-item">
+        <div class="announcement-top">
+          <strong>${escapeHTML(ann.title)}</strong>
+          <span class="soft-tag">${escapeHTML(ann.priority || 'normal')}</span>
+        </div>
+        <p>${escapeHTML(ann.body)}</p>
+        <small class="muted">From ${escapeHTML(sender ? `${sender.branch_code} — ${sender.name}` : 'HQ')} · ${escapeHTML(formatTime(ann.created_at))}</small>
+      </article>`;
+  };
+
+  if (listEl) {
+    listEl.innerHTML = state.announcements.length
+      ? state.announcements.map(renderCard).join('')
+      : '<p class="muted">No announcements yet.</p>';
+  }
+
+  if (latestEl) {
+    latestEl.innerHTML = state.announcements.length
+      ? renderCard(state.announcements[0])
+      : '<p class="muted">No announcements yet.</p>';
+  }
 }
 
-function openModal(dialog) { dialog.showModal(); }
-function closeModal(dialog) { dialog.close(); }
-
-document.querySelectorAll(".nav-link").forEach(button => button.addEventListener("click", () => navigate(button.dataset.view)));
-document.querySelectorAll("[data-open-view]").forEach(button => button.addEventListener("click", () => navigate(button.dataset.openView)));
-$("#menu-toggle").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
-$("#add-branch-shortcut").addEventListener("click", () => { navigate("branches"); openModal($("#branch-modal")); });
-$("#open-add-branch").addEventListener("click", () => openModal($("#branch-modal")));
-$("#compose-announcement").addEventListener("click", () => openModal($("#announcement-modal")));
-$("#new-conversation").addEventListener("click", () => showToast("Choose a branch from the conversation list."));
-document.querySelectorAll(".banner-close").forEach(button => button.addEventListener("click", () => button.closest(".preview-banner").remove()));
-document.querySelectorAll(".close-modal").forEach(button => button.addEventListener("click", () => button.closest("dialog").close()));
-
-$("#branch-form").addEventListener("submit", event => {
-  event.preventDefault();
-  const name = $("#branch-name").value.trim();
-  const code = $("#branch-code").value.trim().toUpperCase();
-  if (branches.some(branch => branch.id.toLowerCase() === code.toLowerCase())) return showToast("That branch code already exists.");
-  if (branches.some(branch => branch.name.toLowerCase() === name.toLowerCase())) return showToast("That branch name already exists.");
-  branches.push({ id: code, name, city: name, initials: initials(name) });
+async function loadBranches() {
+  const { data, error } = await supabaseClient.from('branches').select('*').order('name');
+  if (error) {
+    showToast('Error loading branches: ' + error.message);
+    return;
+  }
+  state.branches = data || [];
   renderBranches();
-  closeModal($("#branch-modal"));
-  event.target.reset();
-  showToast("Branch added to this preview session.");
-});
+  renderChatList($('#chat-search')?.value || '');
+}
 
-$("#announcement-form").addEventListener("submit", event => {
-  event.preventDefault();
-  announcements.unshift({ title: $("#announcement-title").value.trim(), content: $("#announcement-content").value.trim(), sender: "You · Branch Manager", time: new Date().toLocaleString([], { dateStyle:"medium", timeStyle:"short" }) });
-  renderAnnouncements();
-  closeModal($("#announcement-modal"));
-  event.target.reset();
-  showToast("Announcement added to the local preview. Not delivered to other branches.");
-});
+async function loadMessages() {
+  if (!state.selectedBranchId || !state.profile?.branch_id) return;
+  const myB = state.profile.branch_id;
+  const targetB = state.selectedBranchId;
 
-$("#message-form").addEventListener("submit", event => {
-  event.preventDefault();
-  const content = $("#message-input").value.trim();
-  if (!content || !selectedBranchId) return;
-  const now = new Date().toLocaleTimeString([], { hour:"2-digit", minute:"2-digit" });
-  messages[selectedBranchId] ||= [];
-  messages[selectedBranchId].push({ sender:"You · Bengaluru", content, time:now, mine:true });
-  $("#message-input").value = "";
+  const { data, error } = await supabaseClient
+    .from('messages')
+    .select('*')
+    .or(`and(sender_branch_id.eq.${myB},receiver_branch_id.eq.${targetB}),and(sender_branch_id.eq.${targetB},receiver_branch_id.eq.${myB})`)
+    .order('created_at', { ascending: true });
+
+  if (error) {
+    showToast('Error loading messages: ' + error.message);
+    return;
+  }
+  state.messages = data || [];
   renderMessages();
-  renderChatList($("#chat-search").value);
-  renderRecent();
-  showToast("Added to this browser's preview only. Not sent over the internet.");
+}
+
+async function loadAnnouncements() {
+  const { data, error } = await supabaseClient
+    .from('announcements')
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    showToast('Error loading announcements: ' + error.message);
+    return;
+  }
+  state.announcements = data || [];
+  renderAnnouncements();
+}
+
+function setupRealtime() {
+  if (state.realtimeChannel) supabaseClient.removeChannel(state.realtimeChannel);
+  if (state.presenceChannel) supabaseClient.removeChannel(state.presenceChannel);
+
+  setConnectionUI('Connecting...');
+
+  state.realtimeChannel = supabaseClient
+    .channel('branchsync-db')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
+      const msg = payload.new;
+      const myB = state.profile?.branch_id;
+      const targetB = state.selectedBranchId;
+      if (
+        targetB &&
+        ((msg.sender_branch_id === myB && msg.receiver_branch_id === targetB) ||
+          (msg.sender_branch_id === targetB && msg.receiver_branch_id === myB))
+      ) {
+        if (!state.messages.some((m) => m.id === msg.id)) {
+          state.messages.push(msg);
+          renderMessages();
+        }
+      }
+    })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'announcements' }, (payload) => {
+      if (!state.announcements.some((a) => a.id === payload.new.id)) {
+        state.announcements.unshift(payload.new);
+        renderAnnouncements();
+      }
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'branches' }, () => {
+      loadBranches();
+    })
+    .subscribe((status) => {
+      setConnectionUI(status === 'SUBSCRIBED' ? 'Live' : status);
+    });
+
+  if (state.profile?.branch_id) {
+    state.presenceChannel = supabaseClient.channel('branch-presence', {
+      config: { presence: { key: state.user.id } },
+    });
+
+    state.presenceChannel
+      .on('presence', { event: 'sync' }, () => {
+        const ps = state.presenceChannel.presenceState();
+        const active = new Set();
+        Object.values(ps).forEach((entries) => {
+          entries.forEach((e) => e.branch_id && active.add(e.branch_id));
+        });
+        state.onlineBranchIds = active;
+        renderBranches();
+        renderChatList($('#chat-search')?.value || '');
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          await state.presenceChannel.track({
+            user_id: state.user.id,
+            branch_id: state.profile.branch_id,
+          });
+        }
+      });
+  }
+}
+
+// Event Listeners
+document.querySelectorAll('.nav-link').forEach((btn) =>
+  btn.addEventListener('click', () => navigate(btn.dataset.view))
+);
+
+document.querySelectorAll('[data-open-view]').forEach((btn) =>
+  btn.addEventListener('click', () => navigate(btn.dataset.openView))
+);
+
+$('#menu-toggle')?.addEventListener('click', () => $('#sidebar')?.classList.toggle('open'));
+$('#logout-button')?.addEventListener('click', async () => {
+  await supabaseClient.auth.signOut();
+  window.location.href = 'auth.html';
 });
 
-$("#chat-search").addEventListener("input", event => renderChatList(event.target.value));
-$("#branch-search").addEventListener("input", event => renderBranchCards(event.target.value));
-
-document.addEventListener("click", event => {
-  const chatButton = event.target.closest("[data-select-branch]");
-  if (chatButton) selectBranch(chatButton.dataset.selectBranch);
-  const recent = event.target.closest("[data-open-chat]");
-  if (recent) { navigate("messages"); selectBranch(recent.dataset.openChat); }
-  const messageBranch = event.target.closest("[data-message-branch]");
-  if (messageBranch) { navigate("messages"); selectBranch(messageBranch.dataset.messageBranch); }
+document.addEventListener('click', (e) => {
+  const chatBtn = e.target.closest('[data-open-chat], [data-message-branch]');
+  if (chatBtn) {
+    state.selectedBranchId = chatBtn.dataset.openChat || chatBtn.dataset.messageBranch;
+    navigate('messages');
+    renderChatList($('#chat-search')?.value || '');
+    loadMessages();
+  }
+  if (e.target.closest('.close-modal')) {
+    e.target.closest('dialog')?.close();
+  }
 });
 
-renderBranches();
-renderAnnouncements();
-renderChatList();
-renderRecent();
+$('#chat-search')?.addEventListener('input', (e) => renderChatList(e.target.value));
+$('#branch-search')?.addEventListener('input', (e) => renderBranchCards(e.target.value));
+
+$('#open-add-branch')?.addEventListener('click', () => $('#branch-modal')?.showModal());
+$('#add-branch-shortcut')?.addEventListener('click', () => $('#branch-modal')?.showModal());
+$('#compose-announcement')?.addEventListener('click', () => $('#announcement-modal')?.showModal());
+
+$('#branch-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = $('#branch-name').value.trim();
+  const branch_code = $('#branch-code').value.trim().toUpperCase();
+  const { data: newBranch, error } = await supabaseClient
+    .from('branches')
+    .insert({ name, branch_code, location: name })
+    .select()
+    .single();
+  if (error) {
+    console.error('Branch insert error:', error);
+    showToast('Failed to add branch: ' + error.message);
+    return;
+  }
+
+  // If user has no branch assigned yet, assign this branch to their profile
+  if (state.profile && !state.profile.branch_id && newBranch) {
+    const { data: updatedProfile, error: profErr } = await supabaseClient
+      .from('profiles')
+      .update({ branch_id: newBranch.id })
+      .eq('id', state.user.id)
+      .select()
+      .single();
+    if (!profErr && updatedProfile) {
+      state.profile = updatedProfile;
+      setupRealtime();
+    }
+  }
+
+  $('#branch-modal')?.close();
+  $('#branch-form').reset();
+  showToast('Branch registered!');
+  await loadBranches();
+});
+
+$('#message-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!state.selectedBranchId || !state.profile?.branch_id) {
+    showToast('Select a branch and ensure your profile has a branch assigned.');
+    return;
+  }
+  const input = $('#message-input');
+  const content = input.value.trim();
+  if (!content) return;
+  input.value = '';
+
+  const { error } = await supabaseClient.from('messages').insert({
+    sender_branch_id: state.profile.branch_id,
+    receiver_branch_id: state.selectedBranchId,
+    sender_user_id: state.user.id,
+    content,
+  });
+  if (error) showToast('Failed to send: ' + error.message);
+});
+
+$('#announcement-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const title = $('#announcement-title').value.trim();
+  const body = $('#announcement-content').value.trim();
+  if (!title || !body) return;
+
+  const { error } = await supabaseClient.from('announcements').insert({
+    sender_branch_id: state.profile?.branch_id || null,
+    created_by: state.user.id,
+    title,
+    body,
+    priority: 'normal',
+  });
+  if (error) {
+    showToast('Failed to publish: ' + error.message);
+    return;
+  }
+  $('#announcement-modal')?.close();
+  $('#announcement-form').reset();
+  showToast('Announcement published!');
+});
+
+// Initialize
+async function init() {
+  const { data } = await supabaseClient.auth.getSession();
+  if (!data.session?.user) {
+    window.location.replace('auth.html');
+    return;
+  }
+  state.user = data.session.user;
+
+  let { data: profile } = await supabaseClient
+    .from('profiles')
+    .select('*')
+    .eq('id', state.user.id)
+    .maybeSingle();
+
+  if (!profile) {
+    const fallbackName = state.user.user_metadata?.full_name || state.user.email.split('@')[0] || 'Branch Manager';
+    const { data: createdProfile, error: createErr } = await supabaseClient
+      .from('profiles')
+      .insert({
+        id: state.user.id,
+        full_name: fallbackName,
+        email: state.user.email,
+        role: 'manager',
+      })
+      .select()
+      .maybeSingle();
+    if (createErr) {
+      console.error('Profile auto-create error:', createErr);
+      showToast('Profile setup issue: ' + createErr.message);
+    } else {
+      profile = createdProfile;
+    }
+  }
+
+  state.profile = profile;
+  const displayName = profile?.full_name || state.user.user_metadata?.full_name || state.user.email;
+  if ($('#current-user-name')) $('#current-user-name').textContent = displayName;
+  document.querySelectorAll('.user-card .avatar, .topbar-right .avatar').forEach((av) => {
+    av.textContent = initials(displayName);
+  });
+
+  await loadBranches();
+  await loadAnnouncements();
+  setupRealtime();
+}
+
+init();
