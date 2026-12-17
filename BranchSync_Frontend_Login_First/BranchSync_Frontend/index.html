@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#101b35">
+  <title>BranchSync | Multi-Branch Workspace</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script>
+    // Preview-only page flow. Supabase authentication will replace this check later.
+    if (sessionStorage.getItem('branchsync_preview_access') !== 'true') {
+      window.location.replace('auth.html');
+    }
+  </script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#" aria-label="BranchSync home">
+        <span class="brand-mark">B</span><span>Branch<span class="brand-light">Sync</span></span>
+      </a>
+      <div class="workspace-label">WORKSPACE</div>
+      <nav class="main-nav" aria-label="Main navigation">
+        <button class="nav-link active" data-view="overview"><span class="nav-icon">▦</span> Overview</button>
+        <button class="nav-link" data-view="messages"><span class="nav-icon">▤</span> Messages <span class="nav-count" id="unread-count">2</span></button>
+        <button class="nav-link" data-view="announcements"><span class="nav-icon">◉</span> Announcements</button>
+        <button class="nav-link" data-view="branches"><span class="nav-icon">⌂</span> Branch directory</button>
+      </nav>
+      <div class="sidebar-section-head"><span>YOUR BRANCHES</span><button class="icon-button tiny" id="add-branch-shortcut" title="Add branch">＋</button></div>
+      <div class="sidebar-branch-list" id="sidebar-branches"></div>
+      <div class="sidebar-bottom">
+        <div class="preview-note"><span class="preview-dot"></span><div><strong>Frontend preview</strong><small>Backend not connected</small></div></div>
+        <div class="user-card"><div class="avatar avatar-blue">BM</div><div class="user-meta"><strong id="current-user-name">Branch Manager</strong><small>Preview account</small></div><span class="more">•••</span></div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <button class="icon-button menu-button" id="menu-toggle" aria-label="Toggle menu">☰</button>
+        <div class="breadcrumb">Workspace <span>/</span> <strong id="breadcrumb-current">Overview</strong></div>
+        <div class="topbar-right"><button class="text-button" id="logout-button" type="button">Log out</button><span class="preview-pill"><i></i> PREVIEW MODE</span><button class="icon-button notification-button" aria-label="Notifications">♧<b></b></button><div class="avatar avatar-blue">BM</div></div>
+      </header>
+
+      <section class="view active-view" id="view-overview">
+        <div class="page-heading"><div><p class="eyebrow">THURSDAY, DECEMBER 17</p><h1>Good morning, Manager <span>✦</span></h1><p class="subheading">Here’s what’s happening across your branch network.</p></div><button class="primary-button" data-open-view="messages">＋ New message</button></div>
+        <div class="preview-banner"><span class="banner-icon">ⓘ</span><div><strong>You're viewing a frontend preview</strong><p>Displayed content is sample interface data. Messages and branch statuses become live after Supabase is connected.</p></div><button class="banner-close" aria-label="Dismiss notice">×</button></div>
+        <div class="stats-grid">
+          <article class="stat-card"><div class="stat-top"><span>Total branches</span><span class="stat-icon purple">⌂</span></div><strong id="stat-branches">3</strong><small><span class="positive">●</span> In your workspace</small></article>
+          <article class="stat-card"><div class="stat-top"><span>Messages today</span><span class="stat-icon blue">▤</span></div><strong>18</strong><small>Across all conversations <span class="muted">· Preview</span></small></article>
+          <article class="stat-card"><div class="stat-top"><span>Announcements</span><span class="stat-icon orange">◉</span></div><strong id="stat-announcements">2</strong><small>Company-wide updates <span class="muted">· Preview</span></small></article>
+          <article class="stat-card"><div class="stat-top"><span>App connections</span><span class="stat-icon green">⌁</span></div><strong class="status-value">Not connected</strong><small>Live status unavailable yet</small></article>
+        </div>
+        <div class="content-grid">
+          <section class="panel recent-panel"><div class="panel-heading"><div><h2>Recent conversations</h2><p>Your latest branch communication</p></div><button class="text-button" data-open-view="messages">View messages →</button></div><div id="recent-conversations" class="conversation-list"></div></section>
+          <section class="panel branch-panel"><div class="panel-heading"><div><h2>Branch directory</h2><p>Branches in this workspace</p></div><button class="text-button" data-open-view="branches">View all →</button></div><div id="overview-branches" class="compact-branch-list"></div></section>
+        </div>
+        <section class="panel announcement-preview"><div class="panel-heading"><div><h2>Latest announcement</h2><p>Updates shared with the branch network</p></div><button class="text-button" data-open-view="announcements">All announcements →</button></div><div id="latest-announcement"></div></section>
+      </section>
+
+      <section class="view" id="view-messages">
+        <div class="page-heading"><div><p class="eyebrow">COMMUNICATION</p><h1>Messages</h1><p class="subheading">Talk directly with teams at other branches.</p></div></div>
+        <div class="messaging-layout panel">
+          <aside class="chat-list-pane"><div class="chat-list-heading"><h2>Conversations</h2><button class="icon-button" id="new-conversation" title="New conversation">＋</button></div><label class="search-box"><span>⌕</span><input id="chat-search" type="search" placeholder="Search branches"></label><div id="chat-branch-list" class="chat-branch-list"></div></aside>
+          <section class="chat-pane"><div class="empty-chat" id="empty-chat"><div class="empty-illustration">✉</div><h3>Select a branch</h3><p>Choose a branch on the left to view its conversation.</p></div><div class="chat-active hidden" id="chat-active"><div class="chat-header" id="chat-header"></div><div class="chat-messages" id="chat-messages"></div><form class="message-composer" id="message-form"><textarea id="message-input" rows="1" maxlength="2000" placeholder="Write a message..." aria-label="Write a message"></textarea><div class="composer-bottom"><span>Messages are stored in preview only until backend integration.</span><button class="primary-button send-button" type="submit">Send <span>➤</span></button></div></form></div></section>
+        </div>
+      </section>
+
+      <section class="view" id="view-announcements">
+        <div class="page-heading"><div><p class="eyebrow">COMPANY UPDATES</p><h1>Announcements</h1><p class="subheading">Share important updates with every branch.</p></div><button class="primary-button" id="compose-announcement">＋ New announcement</button></div>
+        <div class="announcement-layout"><section class="panel announcement-feed"><div class="panel-heading"><div><h2>All announcements</h2><p>Company-wide notices</p></div><span class="soft-tag">All branches</span></div><div id="announcement-list"></div></section><aside class="panel announcement-info"><div class="info-icon">◉</div><h3>One update. Every branch.</h3><p>Company-wide announcements are intended for all registered branches. Authorised sender permissions will be enforced by the backend.</p><div class="info-divider"></div><strong>Before publishing</strong><ul><li>Keep the title clear.</li><li>Include the action required.</li><li>Check details before sending.</li></ul></aside></div>
+      </section>
+
+      <section class="view" id="view-branches">
+        <div class="page-heading"><div><p class="eyebrow">YOUR NETWORK</p><h1>Branch directory</h1><p class="subheading">Manage and view the offices in your network.</p></div><button class="primary-button" id="open-add-branch">＋ Add branch</button></div>
+        <div class="branch-toolbar"><label class="search-box"><span>⌕</span><input id="branch-search" type="search" placeholder="Search branches"></label><span id="branch-result-count" class="muted">3 branches</span></div>
+        <div class="branch-card-grid" id="branch-card-grid"></div>
+      </section>
+
+      <footer class="footer"><span>© 2026 BranchSync</span><span>Multi-branch communication workspace</span></footer>
+    </main>
+  </div>
+
+  <dialog class="modal" id="branch-modal"><form method="dialog" id="branch-form"><div class="modal-heading"><div><p class="eyebrow">BRANCH DIRECTORY</p><h2>Add a branch</h2></div><button class="icon-button close-modal" aria-label="Close">×</button></div><label>Branch name<input id="branch-name" required maxlength="60" placeholder="e.g. Hubballi"></label><label>Branch code<input id="branch-code" required maxlength="12" placeholder="e.g. HBL-01"></label><p class="form-hint">Preview only: this branch is added in this browser session. Database registration will be enabled after Supabase integration.</p><div class="modal-actions"><button class="secondary-button close-modal" type="button">Cancel</button><button class="primary-button" type="submit">Add branch</button></div></form></dialog>
+  <dialog class="modal" id="announcement-modal"><form method="dialog" id="announcement-form"><div class="modal-heading"><div><p class="eyebrow">COMPANY-WIDE</p><h2>New announcement</h2></div><button class="icon-button close-modal" aria-label="Close">×</button></div><label>Announcement title<input id="announcement-title" required maxlength="100" placeholder="Enter a clear title"></label><label>Message<textarea id="announcement-content" required rows="5" maxlength="3000" placeholder="Write your update for all branches..."></textarea></label><p class="form-hint">Preview only: publishing to all branches will work after authorised Supabase integration.</p><div class="modal-actions"><button class="secondary-button close-modal" type="button">Cancel</button><button class="primary-button" type="submit">Publish preview</button></div></form></dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
