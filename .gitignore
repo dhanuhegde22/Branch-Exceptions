@@ -1,9 +1,0 @@
-# Local secrets / environment overrides
-.env
-.env.*
-!.env.example
-
-# Editor / OS
-.vscode/
-.DS_Store
-Thumbs.db
