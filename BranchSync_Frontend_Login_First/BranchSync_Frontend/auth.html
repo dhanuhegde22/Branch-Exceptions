@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#101b35">
+  <title>Sign in | BranchSync</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/auth.css">
+</head>
+<body>
+  <main class="auth-shell">
+    <section class="auth-story">
+      <a class="brand" href="index.html"><span class="brand-mark">B</span><span>Branch<span>Sync</span></span></a>
+      <div class="story-copy">
+        <span class="eyebrow">ONE WORKSPACE. EVERY BRANCH.</span>
+        <h1>Keep every branch<br><em>in sync.</em></h1>
+        <p>Connect teams, share important updates and keep branch communication organised in one place.</p>
+        <div class="story-points">
+          <div><span>✓</span><section><strong>Branch-to-branch messaging</strong><small>Talk directly with other office teams.</small></section></div>
+          <div><span>✓</span><section><strong>Company-wide announcements</strong><small>Keep every branch informed.</small></section></div>
+          <div><span>✓</span><section><strong>One central workspace</strong><small>Keep communication together.</small></section></div>
+        </div>
+      </div>
+      <div class="story-foot">© 2026 BranchSync · Multi-branch communication</div>
+    </section>
+
+    <section class="auth-side">
+      <a class="mobile-brand brand" href="index.html"><span class="brand-mark">B</span><span>Branch<span>Sync</span></span></a>
+      <div class="auth-card">
+        <div class="auth-heading"><span class="eyebrow">WELCOME TO BRANCHSYNC</span><h2 id="form-title">Welcome back</h2><p id="form-subtitle">Sign in to continue to your workspace.</p></div>
+        <div class="tabs" role="tablist" aria-label="Account options">
+          <button class="tab active" id="login-tab" type="button" role="tab" aria-selected="true">Log in</button>
+          <button class="tab" id="signup-tab" type="button" role="tab" aria-selected="false">Create account</button>
+        </div>
+        <button class="google-button" id="google-button" type="button"><span class="google-g">G</span> Continue with Google</button>
+        <div class="divider"><span>or continue with email</span></div>
+        <form id="auth-form" novalidate>
+          <label id="name-field" class="hidden">Full name<input id="full-name" type="text" autocomplete="name" placeholder="Your full name"></label>
+          <label>Email address<input id="email" type="email" autocomplete="email" placeholder="name@company.com" required></label>
+          <label>Password <span class="password-label"><input id="password" type="password" autocomplete="current-password" placeholder="Enter your password" minlength="8" required><button id="toggle-password" type="button" aria-label="Show password">Show</button></span></label>
+          <div class="form-row" id="login-options"><label class="remember"><input type="checkbox" id="remember"> Remember me</label><button class="text-link" id="forgot-button" type="button">Forgot password?</button></div>
+          <button class="submit-button" id="submit-button" type="submit">Log in <span>→</span></button>
+        </form>
+        <p class="auth-message" id="auth-message" role="status" aria-live="polite"></p>
+        <p class="terms" id="terms-text">By continuing, you agree to your organisation's access and usage policies.</p>
+        <p class="back-link"><a href="index.html">← Back to dashboard preview</a></p>
+      </div>
+      <p class="security-note"><span>▣</span> Secure account access will be enabled when Supabase Authentication is connected.</p>
+    </section>
+  </main>
+  <script type="module" src="js/auth.js"></script>
+</body>
+</html>
